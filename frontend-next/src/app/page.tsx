@@ -61,7 +61,7 @@ export default function SecureGatewayDashboard() {
         body: JSON.stringify({
           user_id: userRole === 'admin' ? 'usr_director_demo' : 'usr_employee_01',
           prompt: userMsg,
-          model: 'mock/dummy-response'
+          model: 'ollama/llama3'
         })
       });
       const data = await res.json();
