@@ -1,0 +1,13 @@
+# Enterprise Secure Cloud AI Gateway - Python Dependencies
+# After installing with `pip install -r requirements.txt`, remember to download
+# the spaCy English NLP model used by the Presidio DLP engine:
+#   python -m spacy download en_core_web_lg
+fastapi
+uvicorn
+pydantic
+litellm
+presidio-analyzer
+presidio-anonymizer
+spacy
+streamlit
+requests
