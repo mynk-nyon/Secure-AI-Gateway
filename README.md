@@ -1,5 +1,7 @@
 # 🛡️ Enterprise Secure AI Gateway
 
+![Enterprise Secure AI Gateway Architecture](assets/banner.jpg)
+
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-14-black)
