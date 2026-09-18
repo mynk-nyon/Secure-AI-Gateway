@@ -2,7 +2,7 @@
 
 ![Enterprise Secure AI Gateway Architecture](assets/custom_banner.png)
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![License](https://img.shields.io/badge/license-GPLv3-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-14-black)
 ![Security](https://img.shields.io/badge/Security-Zero_Trust-red)
@@ -83,4 +83,4 @@ The backend is natively configured to route to completely air-gapped local model
 Contributions are welcome. Please ensure any new DLP recognizers are thoroughly tested for edge-case collisions before opening a PR.
 
 ## 📜 License
-MIT License. See [LICENSE](LICENSE) for details.
+GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
