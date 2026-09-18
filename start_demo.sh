@@ -16,7 +16,7 @@ BACKEND_PID=$!
 # Start Frontend in the background
 echo "🟢 Starting Next.js Frontend (Port 3000)..."
 cd frontend-next
-npm run dev > frontend.log 2>&1 &
+npm run start > frontend.log 2>&1 &
 FRONTEND_PID=$!
 
 echo "======================================================"

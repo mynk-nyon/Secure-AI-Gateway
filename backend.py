@@ -166,13 +166,13 @@ def assess_prompt_complexity(prompt: str, requested_model: str) -> Dict[str, str
     
     if is_high_keyword or word_count >= 50:
         return {
-            "routed_to": f"{prefix}ollama/llama3" if not prefix else f"mock/openai/gpt-4o",
-            "reason": "High complexity (analytical keyword detected) -> Routing to Local Llama 3"
+            "routed_to": f"{prefix}ollama/qwen2:1.5b" if not prefix else f"mock/openai/gpt-4o",
+            "reason": "High complexity (analytical keyword detected) -> Routing to Local Qwen 2"
         }
     elif is_low_keyword or word_count < 50:
         return {
-            "routed_to": f"{prefix}ollama/llama3" if not prefix else f"mock/openai/gpt-4o-mini",
-            "reason": "Low complexity -> Routing to Local Llama 3 (Fast)"
+            "routed_to": f"{prefix}ollama/qwen2:1.5b" if not prefix else f"mock/openai/gpt-4o-mini",
+            "reason": "Low complexity -> Routing to Local Qwen 2 (Fast)"
         }
         
     return {

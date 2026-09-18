@@ -61,7 +61,7 @@ export default function SecureGatewayDashboard() {
         body: JSON.stringify({
           user_id: userRole === 'admin' ? 'usr_director_demo' : 'usr_employee_01',
           prompt: userMsg,
-          model: 'mock/dummy-response'
+          model: 'ollama/qwen2:1.5b'
         })
       });
       const data = await res.json();
@@ -456,7 +456,7 @@ export default function SecureGatewayDashboard() {
         <div className="flex-1 overflow-auto space-y-2.5 font-mono text-sm">
           <div className="flex gap-3 text-zinc-300"><span className="text-zinc-600 w-16 text-right">[0ms]</span> <span>[Auth] Token verified. User: developer_01</span></div>
           <div className="flex gap-3 text-zinc-300"><span className="text-zinc-600 w-16 text-right">[12ms]</span> <span>[DLP_Scanner] Presidio NLP analyzing input...</span></div>
-          <div className="flex gap-3 text-amber-400"><span className="text-zinc-600 w-16 text-right">[45ms]</span> <span>[DLP_Scanner] Entity found: EMAIL_ADDRESS (admin@company.local) -> Masking applied.</span></div>
+          <div className="flex gap-3 text-amber-400"><span className="text-zinc-600 w-16 text-right">[45ms]</span> <span>[DLP_Scanner] Entity found: EMAIL_ADDRESS (admin@company.local) -&gt; Masking applied.</span></div>
           <div className="flex gap-3 text-zinc-300"><span className="text-zinc-600 w-16 text-right">[50ms]</span> <span>[Guardrail] LlamaGuard screening input...</span></div>
           <div className="flex gap-3 text-rose-500"><span className="text-zinc-600 w-16 text-right">[310ms]</span> <span>[Guardrail] <span className="font-bold">ALERT:</span> Prompt Injection / Malicious intent detected (Score: 0.98).</span></div>
           <div className="flex gap-3 text-rose-500"><span className="text-zinc-600 w-16 text-right">[312ms]</span> <span>[Router] Policy violation. Aborting request to LLM.</span></div>
