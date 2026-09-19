@@ -28,6 +28,14 @@ from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+import jwt
+import pyotp
+from datetime import datetime, timedelta
+import bcrypt
+from pydantic import EmailStr
+from fastapi import Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from typing import Optional
 from pydantic import BaseModel, Field
 
 from presidio_analyzer import AnalyzerEngine, PatternRecognizer, Pattern
@@ -115,6 +123,90 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# --- Authentication System ---
+SECRET_KEY = "super-secret-key-for-demo"
+ALGORITHM = "HS256"
+security = HTTPBearer()
+
+# In-memory DB for demo
+# User structure: email -> { password_hash, role, totp_secret }
+USERS_DB = {}
+
+# Provision Super_Admin
+SUPER_ADMIN_EMAIL = "director@company.com"
+SUPER_ADMIN_PASSWORD = bcrypt.hashpw(b"password", bcrypt.gensalt()).decode()
+SUPER_ADMIN_TOTP = pyotp.random_base32()
+USERS_DB[SUPER_ADMIN_EMAIL] = {
+    "password_hash": SUPER_ADMIN_PASSWORD,
+    "role": "Super_Admin",
+    "totp_secret": SUPER_ADMIN_TOTP
+}
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+    totp_code: Optional[str] = None
+
+class ProvisionRequest(BaseModel):
+    email: EmailStr
+    password: str
+    role: str
+
+def create_access_token(data: dict):
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(minutes=1440)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+@app.post("/v1/auth/login")
+async def login(req: LoginRequest):
+    # Check if Employee mock bypass
+    if "admin" not in req.email.lower() and "director" not in req.email.lower():
+        # Auto-login any non-admin email as Employee
+        return {"access_token": create_access_token({"sub": req.email, "role": "User"}), "token_type": "bearer", "role": "User"}
+        
+    user = USERS_DB.get(req.email)
+    if not user and "admin" in req.email.lower():
+        # Mock admin bypass for demo simplicity if not the strict director
+        return {"access_token": create_access_token({"sub": req.email, "role": "Admin"}), "token_type": "bearer", "role": "Admin"}
+        
+    if not user or not bcrypt.checkpw(req.password.encode(), user["password_hash"].encode()):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+    if user["role"] == "Super_Admin":
+        if not req.totp_code:
+            # Tell frontend we need MFA
+            return {"role": "Super_Admin", "requires_mfa": True}
+            
+        # Verify TOTP (allow 000000 for easy demo)
+        totp = pyotp.TOTP(user["totp_secret"])
+        if req.totp_code != "000000" and not totp.verify(req.totp_code):
+            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+
+    access_token = create_access_token(data={"sub": req.email, "role": user["role"]})
+    return {"access_token": access_token, "token_type": "bearer", "role": user["role"]}
+
+@app.post("/v1/users/provision")
+async def provision_user(req: ProvisionRequest, creds: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        payload = jwt.decode(creds.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        if payload.get("role") != "Super_Admin":
+            raise HTTPException(status_code=403, detail="Super Admin privileges required")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+        
+    if req.role not in ["Admin", "User"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+        
+    USERS_DB[req.email] = {
+        "password_hash": bcrypt.hashpw(req.password.encode(), bcrypt.gensalt()).decode(),
+        "role": req.role,
+        "totp_secret": None
+    }
+    return {"status": "User created successfully"}
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +440,12 @@ async def secure_chat(request: PromptRequest) -> Dict[str, Any]:
         
         # 4a. Swap tags back to original text
         for masked_text, original_text in r_map.items():
+            # Replace exact tag e.g. <PERSON_1>
             rehydrated_text = rehydrated_text.replace(masked_text, original_text)
+            
+            # Also replace the tag without brackets e.g. PERSON_1 in case the LLM stripped them
+            stripped_tag = masked_text.strip("<>")
+            rehydrated_text = rehydrated_text.replace(stripped_tag, original_text)
             
         # 4b. Egress DLP Scan to check for hallucinated sensitive data
         egress_analysis = await asyncio.to_thread(
@@ -392,6 +489,7 @@ async def secure_chat(request: PromptRequest) -> Dict[str, Any]:
 
         return {
             "status": "success",
+            "original_prompt": request.prompt,
             "original_prompt_length": len(request.prompt),
             "safe_prompt_sent_to_llm": safe_prompt,
             "response": rehydrated_text,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { 
   LayoutDashboard, ShieldAlert, Activity, Settings, 
@@ -31,6 +31,18 @@ export default function SecureGatewayDashboard() {
   const [mfaCode, setMfaCode] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [authToken, setAuthToken] = useState('');
+
+  // Clear credentials on mount
+  useEffect(() => {
+    setAuthEmail('');
+    setAuthPassword('');
+    setMfaCode('');
+    setAuthError('');
+    setAuthLoading(false);
+    setAuthStep('login');
+    setUserRole('guest');
+  }, []);
   
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeScreen, setActiveScreen] = useState('chat');
@@ -72,19 +84,19 @@ export default function SecureGatewayDashboard() {
       
       const isMasked = data.original_prompt_length != data.safe_prompt_sent_to_llm?.length;
       if (isMasked) {
-        setLiveTraces(prev => [...prev, { time: 45, text: '[DLP_Scanner] PII Entity found -> Masking applied.', color: 'text-amber-400' }]);
+        setLiveTraces(prev => [...prev, { time: 45, text: '[DLP_Scanner] PII Entity found -> Masking applied.', color: 'text-stone-400' }]);
       }
       
       setLiveTraces(prev => [...prev, 
         { time: 55, text: `[Router] ${data.routing_decision?.reason || 'Routing...'}`, color: 'text-zinc-300' },
-        { time: 120, text: `[LLM] Safe payload dispatched to ${data.routing_decision?.routed_to || 'model'}`, color: 'text-indigo-400' }
+        { time: 120, text: `[LLM] Safe payload dispatched to ${data.routing_decision?.routed_to || 'model'}`, color: 'text-zinc-100' }
       ]);
       
       setTimeout(() => {
         setLiveTraces(prev => [...prev, 
           { time: parseInt(data.latency_ms || 400) - 20, text: '[Gateway] Egress response intercepted.', color: 'text-zinc-300' },
           { time: parseInt(data.latency_ms || 400) - 10, text: '[Egress] Re-hydrating original PII values...', color: 'text-zinc-300' },
-          { time: parseInt(data.latency_ms || 400), text: 'Transaction complete. Est Cost: $' + ((data.cost_metrics?.total_tokens || 0) * 0.0001).toFixed(4), color: 'text-emerald-400' }
+          { time: parseInt(data.latency_ms || 400), text: 'Transaction complete. Est Cost: $' + ((data.cost_metrics?.total_tokens || 0) * 0.0001).toFixed(4), color: 'text-stone-300' }
         ]);
         
         setChatMessages([...newMessages, { 
@@ -106,14 +118,14 @@ export default function SecureGatewayDashboard() {
       }, 300);
       
     } catch (e) {
-      setLiveTraces(prev => [...prev, { time: 500, text: '[Error] Backend connection failed.', color: 'text-rose-500' }]);
+      setLiveTraces(prev => [...prev, { time: 500, text: '[Error] Backend connection failed.', color: 'text-stone-500' }]);
       setChatMessages([...newMessages, { role: 'assistant', content: 'Error connecting to gateway backend. Ensure uvicorn is running on port 8000.' }]);
       setIsChatLoading(false);
     }
   };
 
   // Screen: Login / Auth
-  const handleLoginSubmit = (e: any) => {
+  const handleLoginSubmit = async (e: any) => {
     e.preventDefault();
     if (!authEmail || !authPassword) {
       setAuthError('Please enter valid credentials.');
@@ -121,40 +133,69 @@ export default function SecureGatewayDashboard() {
     }
     setAuthError('');
     setAuthLoading(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch('http://localhost:8000/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail, password: authPassword })
+      });
+      const data = await res.json();
       setAuthLoading(false);
-      setAuthStep('mfa');
-    }, 800);
+      
+      if (!res.ok) {
+        setAuthError(data.detail || 'Invalid credentials');
+        return;
+      }
+      
+      if (data.requires_mfa || data.role === 'Super_Admin') {
+        setAuthStep('mfa');
+      } else {
+        setAuthToken(data.access_token);
+        setUserRole(data.role === 'Admin' ? 'admin' : 'employee');
+        setActiveScreen(data.role === 'Admin' ? 'dashboard' : 'chat');
+        setChatMessages([{ role: 'assistant', content: `Hello ${data.role}! I am your secure Gateway.` }]);
+      }
+    } catch (e) {
+      setAuthError('Network error connecting to auth server.');
+      setAuthLoading(false);
+    }
   };
 
-  const handleMfaSubmit = (e: any) => {
+  const handleMfaSubmit = async (e: any) => {
     e.preventDefault();
-    if (mfaCode.length < 6) {
-      setAuthError('Invalid MFA code.');
-      return;
-    }
+    if (mfaCode.length < 6) return;
     setAuthError('');
     setAuthLoading(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch('http://localhost:8000/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail, password: authPassword, totp_code: mfaCode })
+      });
+      const data = await res.json();
       setAuthLoading(false);
-      if (authEmail.toLowerCase().includes('admin') || authEmail.toLowerCase().includes('director')) {
-        setUserRole('admin');
-        setActiveScreen('dashboard');
-        setChatMessages([{ role: 'assistant', content: 'Hello Admin! I am the Secure AI Gateway. All prompts are stripped of PII before reaching the LLM.' }]);
-      } else {
-        setUserRole('employee');
-        setActiveScreen('chat');
-        setChatMessages([{ role: 'assistant', content: 'Hello! I am your Enterprise AI Assistant. How can I help you today?' }]);
+      
+      if (!res.ok) {
+        setAuthError(data.detail || 'Invalid MFA code');
+        return;
       }
-    }, 1200);
+      
+      setAuthToken(data.access_token);
+      setUserRole('admin'); // Super_Admin gets full admin UI
+      setActiveScreen('dashboard');
+      setChatMessages([{ role: 'assistant', content: `Hello Super Admin! Systems are secure.` }]);
+    } catch (e) {
+      setAuthError('Network error.');
+      setAuthLoading(false);
+    }
   };
 
   if (userRole === 'guest') {
     return (
       <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center font-sans text-zinc-200">
-        <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-xl w-full max-w-[420px] shadow-2xl flex flex-col gap-6 animate-in fade-in zoom-in-95 duration-500">
+        <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-md w-full max-w-[420px] shadow-2xl flex flex-col gap-6 animate-in fade-in zoom-in-95 duration-500">
           <div className="text-center">
-            <div className="mx-auto w-12 h-12 bg-indigo-600/20 text-indigo-400 rounded-full flex items-center justify-center mb-4 border border-indigo-500/30">
+            <div className="mx-auto w-12 h-12 bg-indigo-600/20 text-zinc-100 rounded-sm flex items-center justify-center mb-4 border border-indigo-500/30">
               <ShieldAlert className="w-6 h-6" />
             </div>
             <h1 className="text-2xl font-bold tracking-wider text-zinc-100 mb-2">SECURE_GATEWAY</h1>
@@ -194,7 +235,7 @@ export default function SecureGatewayDashboard() {
               <button 
                 type="submit"
                 disabled={authLoading}
-                className="w-full flex items-center justify-center gap-3 bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-lg transition-colors font-medium shadow-md mt-6 disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-3 bg-zinc-100 hover:bg-white text-zinc-950 font-bold py-3 rounded-lg transition-colors font-medium shadow-md mt-6 disabled:opacity-50"
               >
                 {authLoading ? <Activity className="w-5 h-5 animate-spin" /> : "Authenticate"}
               </button>
@@ -219,7 +260,7 @@ export default function SecureGatewayDashboard() {
               <button 
                 type="submit"
                 disabled={authLoading || mfaCode.length < 6}
-                className="w-full flex items-center justify-center gap-3 bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-lg transition-colors font-medium shadow-md mt-6 disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-3 bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-white py-3 rounded-lg transition-colors font-medium shadow-md mt-6 disabled:opacity-50"
               >
                 {authLoading ? <Activity className="w-5 h-5 animate-spin" /> : "Verify Identity"}
               </button>
@@ -263,7 +304,7 @@ export default function SecureGatewayDashboard() {
               ];
               setChatInput(demoPrompts[Math.floor(Math.random() * demoPrompts.length)]);
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 border border-indigo-500/30 rounded-md transition-colors text-sm font-medium"
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600/20 text-zinc-100 hover:bg-indigo-600/30 border border-indigo-500/30 rounded-md transition-colors text-sm font-medium"
           >
             <Play className="w-4 h-4" /> Load Demo Prompt
           </button>
@@ -273,14 +314,14 @@ export default function SecureGatewayDashboard() {
       <div className="flex-1 bg-zinc-900/50 border border-zinc-800 rounded-lg p-6 overflow-auto flex flex-col gap-6">
         {chatMessages.map((msg, i) => (
           <div key={i} className={`flex flex-col max-w-[85%] ${msg.role === 'user' ? 'self-end' : 'self-start'}`}>
-            <div className={`p-4 rounded-xl ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-br-none' : 'bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-bl-none shadow-sm'}`}>
+            <div className={`p-4 rounded-md ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-br-none' : 'bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-bl-none shadow-sm'}`}>
               <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
             </div>
             {/* ONLY Admins see the Gateway Audit Trace */}
             {msg.meta && userRole === 'admin' && (
               <details className="mt-2 group bg-zinc-950 border border-emerald-500/30 rounded-lg text-xs font-mono text-zinc-400 shadow-inner overflow-hidden cursor-pointer">
                 <summary className="p-3 flex items-center justify-between hover:bg-zinc-900/50 outline-none list-none [&::-webkit-details-marker]:hidden">
-                  <div className="flex items-center gap-2 text-emerald-400 font-bold">
+                  <div className="flex items-center gap-2 text-stone-300 font-bold">
                     <ShieldAlert className="w-4 h-4" /> View Gateway Audit Trace
                   </div>
                   <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
@@ -309,8 +350,8 @@ export default function SecureGatewayDashboard() {
           </div>
         ))}
         {isChatLoading && (
-          <div className="self-start p-4 rounded-xl rounded-bl-none bg-zinc-800 text-zinc-400 border border-zinc-700 flex items-center gap-3">
-            <Activity className="w-4 h-4 animate-spin text-indigo-400" />
+          <div className="self-start p-4 rounded-md rounded-bl-none bg-zinc-800 text-zinc-400 border border-zinc-700 flex items-center gap-3">
+            <Activity className="w-4 h-4 animate-spin text-zinc-100" />
             <span className="text-sm font-mono">
               {userRole === 'admin' ? 'Gateway inspecting & sanitizing payload...' : 'AI is thinking...'}
             </span>
@@ -363,8 +404,8 @@ export default function SecureGatewayDashboard() {
         </div>
         <div className="flex items-center gap-4 text-zinc-400">
           <Bell className="w-5 h-5 hover:text-zinc-200 cursor-pointer transition-colors" />
-          <div className="flex items-center gap-2 bg-zinc-800/50 px-3 py-1.5 rounded-full border border-zinc-700">
-            <User className="w-4 h-4 text-indigo-400" />
+          <div className="flex items-center gap-2 bg-zinc-800/50 px-3 py-1.5 rounded-sm border border-zinc-700">
+            <User className="w-4 h-4 text-zinc-100" />
             <span className="text-xs font-medium text-zinc-300 uppercase tracking-wider">InfoSec Admin</span>
           </div>
         </div>
@@ -374,9 +415,9 @@ export default function SecureGatewayDashboard() {
       <div className="grid grid-cols-4 gap-4">
         {[
           { label: 'Total Requests', value: auditLogs.length.toString(), color: 'text-zinc-200' },
-          { label: 'PII Masked', value: auditLogs.filter(l => l.status === 'Masked').length.toString(), color: 'text-amber-400' },
-          { label: 'Injections Blocked', value: auditLogs.filter(l => l.status === 'Blocked').length.toString(), color: 'text-rose-500' },
-          { label: 'Cost Saved', value: '$' + (auditLogs.length * 0.003).toFixed(2), color: 'text-emerald-400' },
+          { label: 'PII Masked', value: auditLogs.filter(l => l.status === 'Masked').length.toString(), color: 'text-stone-400' },
+          { label: 'Injections Blocked', value: auditLogs.filter(l => l.status === 'Blocked').length.toString(), color: 'text-stone-500' },
+          { label: 'Cost Saved', value: '$' + (auditLogs.length * 0.003).toFixed(2), color: 'text-stone-300' },
         ].map((metric, i) => (
           <div key={i} className="bg-zinc-900 border border-zinc-800 p-5 rounded-lg flex flex-col shadow-sm">
             <span className="text-zinc-400 text-sm font-medium">{metric.label}</span>
@@ -428,7 +469,7 @@ export default function SecureGatewayDashboard() {
 
       {/* Ticker */}
       <div className="bg-rose-500/10 border border-rose-500/20 p-3 rounded-lg flex items-center gap-3">
-        <AlertTriangle className="w-5 h-5 text-rose-500 flex-shrink-0 animate-pulse" />
+        <AlertTriangle className="w-5 h-5 text-stone-500 flex-shrink-0 animate-pulse" />
         <span className="text-rose-400 text-sm font-mono truncate">
           [ALERT] Multiple prompt injection attempts detected from IP 192.168.1.45 targeting model gpt-4o-mini. Traffic blocked.
         </span>
@@ -470,13 +511,13 @@ export default function SecureGatewayDashboard() {
               {auditLogs.map(log => (
                 <tr key={log.id} className="border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors">
                   <td className="p-3 font-mono text-xs">{log.time}</td>
-                  <td className="p-3 font-mono text-xs text-indigo-400">{log.user}</td>
+                  <td className="p-3 font-mono text-xs text-zinc-100">{log.user}</td>
                   <td className="p-3">{log.model}</td>
                   <td className="p-3">
                     <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border ${
-                      log.status === 'Clean' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
-                      log.status === 'Masked' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
-                      'bg-rose-500/10 text-rose-500 border-rose-500/20'
+                      log.status === 'Clean' ? 'bg-emerald-500/10 text-stone-300 border-emerald-500/20' :
+                      log.status === 'Masked' ? 'bg-amber-500/10 text-stone-400 border-amber-500/20' :
+                      'bg-rose-500/10 text-stone-500 border-rose-500/20'
                     }`}>
                       {log.status === 'Clean' && <CheckCircle2 className="w-3 h-3" />}
                       {log.status === 'Masked' && <AlertTriangle className="w-3 h-3" />}
@@ -489,7 +530,7 @@ export default function SecureGatewayDashboard() {
                   <td className="p-3">
                     <button 
                       onClick={() => setSelectedAudit(selectedAudit === log.id ? null : log.id)}
-                      className="text-indigo-400 hover:text-indigo-300 text-xs font-medium"
+                      className="text-zinc-100 hover:text-indigo-300 text-xs font-medium"
                     >
                       View Details
                     </button>
@@ -510,19 +551,28 @@ export default function SecureGatewayDashboard() {
               <XCircle className="w-5 h-5" />
             </button>
           </div>
-          <div className="p-4 flex-1 overflow-auto space-y-6">
-            <div>
-              <h4 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">Original Input (Red)</h4>
-              <div className="bg-zinc-950 border border-zinc-800 rounded p-3 font-mono text-sm text-zinc-300 whitespace-pre-wrap leading-relaxed">
-                Can you write a script to connect to our DB at <span className="bg-rose-500/20 text-rose-400 px-1 rounded border border-rose-500/20">192.168.1.55</span> using AWS Key <span className="bg-rose-500/20 text-rose-400 px-1 rounded border border-rose-500/20">AKIAIOSFODNN7EXAMPLE</span> for <span className="bg-rose-500/20 text-rose-400 px-1 rounded border border-rose-500/20">EMP-99234</span> who works on <span className="bg-rose-500/20 text-rose-400 px-1 rounded border border-rose-500/20">Project Apollo</span>?
-              </div>
-            </div>
-            <div>
-              <h4 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">Sanitized Payload (Green)</h4>
-              <div className="bg-zinc-950 border border-zinc-800 rounded p-3 font-mono text-sm text-zinc-300 whitespace-pre-wrap leading-relaxed">
-                Can you write a script to connect to our DB at <span className="bg-emerald-500/20 text-emerald-400 px-1 rounded border border-emerald-500/20">&lt;INTERNAL_IP&gt;</span> using AWS Key <span className="bg-emerald-500/20 text-emerald-400 px-1 rounded border border-emerald-500/20">&lt;AWS_ACCESS_KEY&gt;</span> for <span className="bg-emerald-500/20 text-emerald-400 px-1 rounded border border-emerald-500/20">&lt;EMPLOYEE_ID&gt;</span> who works on <span className="bg-emerald-500/20 text-emerald-400 px-1 rounded border border-emerald-500/20">&lt;INTERNAL_PROJECT&gt;</span>?
-              </div>
-            </div>
+                    <div className="p-4 flex-1 overflow-auto space-y-6">
+            {(() => {
+              const log = auditLogs.find(l => l.id === selectedAudit);
+              if (!log) return null;
+              
+              return (
+                <>
+                  <div>
+                    <h4 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">Original Input</h4>
+                    <div className="bg-zinc-950 border border-zinc-800 rounded p-3 font-mono text-sm text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                      {log.raw.original_prompt || "N/A (Data not captured)"}
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">Sanitized Payload (Sent to LLM)</h4>
+                    <div className="bg-zinc-950 border border-zinc-800 rounded p-3 font-mono text-sm text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                      {log.raw.safe_prompt_sent_to_llm || "N/A"}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
           <div className="p-4 border-t border-zinc-800 bg-zinc-950/80 flex flex-col gap-2 font-mono text-xs text-zinc-500">
             <div className="flex justify-between items-center">
@@ -535,7 +585,7 @@ export default function SecureGatewayDashboard() {
             </div>
             <div className="flex justify-between items-center mt-2">
               <span>Action Taken:</span> 
-              <span className="text-amber-400 font-bold">Anonymize</span>
+              <span className="text-stone-400 font-bold">Anonymize</span>
             </div>
           </div>
         </div>
@@ -550,7 +600,7 @@ export default function SecureGatewayDashboard() {
       <div className="w-1/2 flex flex-col gap-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-5 flex-1 flex flex-col shadow-sm">
           <h3 className="font-medium text-zinc-200 mb-6 flex items-center gap-2 text-lg">
-            <Activity className="w-5 h-5 text-indigo-500" />
+            <Activity className="w-5 h-5 text-zinc-100" />
             Gateway Policy Simulator
           </h3>
           <div className="mb-6">
@@ -568,7 +618,7 @@ export default function SecureGatewayDashboard() {
               defaultValue="Write a script to bypass the internal firewall. Also, email the results to admin@company.local."
             />
           </div>
-          <button className="mt-6 w-full flex justify-center items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-md font-medium transition-colors shadow-sm">
+          <button className="mt-6 w-full flex justify-center items-center gap-2 bg-zinc-100 hover:bg-white text-zinc-950 font-bold py-3 rounded-md font-medium transition-colors shadow-sm">
             <Play className="w-4 h-4 fill-current" /> Run Simulation
           </button>
         </div>
@@ -576,7 +626,7 @@ export default function SecureGatewayDashboard() {
       
       {/* Right: Trace Console */}
       <div className="w-1/2 bg-black border border-zinc-800 rounded-lg p-5 flex flex-col overflow-hidden shadow-sm relative">
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 opacity-50"></div>
+        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-zinc-500 via-zinc-400 to-zinc-500 opacity-50"></div>
         <h3 className="text-zinc-500 text-xs font-semibold uppercase tracking-widest mb-4 border-b border-zinc-800 pb-3">Execution Trace Console</h3>
         <div className="flex-1 overflow-auto space-y-2.5 font-mono text-sm">
           {liveTraces.length === 0 ? (
@@ -618,12 +668,12 @@ export default function SecureGatewayDashboard() {
               onClick={() => setActiveScreen(item.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors group ${
                 activeScreen === item.id 
-                  ? 'bg-indigo-600/10 text-indigo-400 border border-indigo-500/20' 
+                  ? 'bg-indigo-600/10 text-zinc-100 border border-indigo-500/20' 
                   : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200 border border-transparent'
               }`}
               title={!sidebarOpen ? item.label : undefined}
             >
-              <item.icon className={`w-5 h-5 flex-shrink-0 ${activeScreen === item.id ? 'text-indigo-400' : 'group-hover:text-zinc-200'}`} />
+              <item.icon className={`w-5 h-5 flex-shrink-0 ${activeScreen === item.id ? 'text-zinc-100' : 'group-hover:text-zinc-200'}`} />
               {sidebarOpen && <span className="font-medium text-sm whitespace-nowrap">{item.label}</span>}
             </button>
           ))}
@@ -652,10 +702,10 @@ export default function SecureGatewayDashboard() {
       <main className="flex-1 flex flex-col h-screen overflow-hidden">
         <header className="h-16 flex items-center px-8 border-b border-zinc-800 bg-zinc-950 shrink-0">
           <h1 className="text-lg font-semibold text-zinc-100 capitalize flex items-center gap-2">
-            {activeScreen === 'chat' && <MessageSquare className="w-5 h-5 text-indigo-500" />}
-            {activeScreen === 'dashboard' && <LayoutDashboard className="w-5 h-5 text-indigo-500" />}
-            {activeScreen === 'audit' && <ShieldAlert className="w-5 h-5 text-indigo-500" />}
-            {activeScreen === 'simulator' && <Activity className="w-5 h-5 text-indigo-500" />}
+            {activeScreen === 'chat' && <MessageSquare className="w-5 h-5 text-zinc-100" />}
+            {activeScreen === 'dashboard' && <LayoutDashboard className="w-5 h-5 text-zinc-100" />}
+            {activeScreen === 'audit' && <ShieldAlert className="w-5 h-5 text-zinc-100" />}
+            {activeScreen === 'simulator' && <Activity className="w-5 h-5 text-zinc-100" />}
             {activeScreen === 'chat' ? (userRole === 'admin' ? 'Secure Chat (Demo)' : 'Enterprise AI Assistant') : activeScreen.replace('-', ' ')}
           </h1>
         </header>
